@@ -2,10 +2,12 @@
 
 use crate::avm2::Error;
 use crate::avm2::activation::Activation;
+use crate::avm2::error::make_error_3207;
 use crate::avm2::function::FunctionArgs;
 use crate::avm2::value::Value;
 use crate::avm2_stub_method;
 use crate::string::AvmString;
+use crate::tag_utils::SwfMovie;
 use url::Url;
 
 use ruffle_common::sandbox::SandboxType;
@@ -56,18 +58,38 @@ pub fn get_sandbox_type<'gc>(
 pub fn allow_domain<'gc>(
     activation: &mut Activation<'_, 'gc>,
     _this: Value<'gc>,
-    _args: FunctionArgs<'_, 'gc>,
+    args: FunctionArgs<'_, 'gc>,
 ) -> Result<Value<'gc>, Error<'gc>> {
-    avm2_stub_method!(activation, "flash.system.Security", "allowDomain");
-    Ok(Value::Undefined)
+    allow_domains(activation.caller_movie(), activation, args, false)
 }
 
 pub fn allow_insecure_domain<'gc>(
     activation: &mut Activation<'_, 'gc>,
     _this: Value<'gc>,
-    _args: FunctionArgs<'_, 'gc>,
+    args: FunctionArgs<'_, 'gc>,
 ) -> Result<Value<'gc>, Error<'gc>> {
-    avm2_stub_method!(activation, "flash.system.Security", "allowInsecureDomain");
+    allow_domains(activation.caller_movie(), activation, args, true)
+}
+
+fn allow_domains<'gc>(
+    caller_movie: Option<SwfMovie<'gc>>,
+    activation: &mut Activation<'_, 'gc>,
+    args: FunctionArgs<'_, 'gc>,
+    insecure: bool,
+) -> Result<Value<'gc>, Error<'gc>> {
+    let Some(movie) = caller_movie else {
+        // An invocation without a script caller cannot grant access to any movie.
+        return Ok(Value::Undefined);
+    };
+
+    if movie.sandbox_type() == SandboxType::Application {
+        return Err(make_error_3207(activation));
+    }
+
+    for value in args {
+        let domain = value.coerce_to_string(activation)?;
+        movie.allow_domain(&domain.to_utf8_lossy(), insecure);
+    }
     Ok(Value::Undefined)
 }
 
