@@ -110,3 +110,96 @@ pub fn show_settings<'gc>(
     avm2_stub_method!(activation, "flash.system.Security", "showSettings");
     Ok(Value::Undefined)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tag_utils::SwfMovieData;
+    use crate::{PlayerBuilder, PlayerRuntime};
+    use ruffle_common::sandbox::domain::ContentOrigin;
+    use ruffle_common::tag_utils::LoadBytesInfo;
+
+    #[test]
+    fn application_sandbox_cannot_grant_access() {
+        let player = PlayerBuilder::new()
+            .with_player_runtime(PlayerRuntime::AIR)
+            .build();
+        player.lock().unwrap().mutate_with_update_context(|context| {
+            let mut activation = Activation::from_nothing(context);
+            let mut bytes = Vec::new();
+            swf::write_swf(&swf::Header::default_with_swf_version(32), &[], &mut bytes).unwrap();
+            let movie = SwfMovie::new(
+                activation.gc(),
+                SwfMovieData::from_data(
+                    &bytes,
+                    "app:/test.swf".into(),
+                    None,
+                    Some(LoadBytesInfo {
+                        loader_sandbox_type: SandboxType::Application,
+                    }),
+                )
+                .unwrap(),
+            );
+            let args = [AvmString::new_utf8(activation.gc(), "*").into()];
+            for insecure in [false, true] {
+                let error = allow_domains(
+                    Some(movie),
+                    &mut activation,
+                    FunctionArgs::AsArgs(&args),
+                    insecure,
+                )
+                .unwrap_err();
+                assert_eq!(
+                    error.to_string(&mut activation),
+                    "SecurityError: Error #3207: Application-sandbox content cannot access this feature."
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn domain_grants_belong_to_one_loaded_movie() {
+        let player = PlayerBuilder::new().build();
+        player
+            .lock()
+            .unwrap()
+            .mutate_with_update_context(|context| {
+                let mut activation = Activation::from_nothing(context);
+                let data = SwfMovieData::error_movie("http://child.example/test.swf".into());
+                let first = SwfMovie::new(activation.gc(), data.clone());
+                let second = SwfMovie::new(activation.gc(), data);
+                let child = ContentOrigin::from_url(first.sandbox_type(), first.url());
+                let parent = ContentOrigin::from_url(SandboxType::Remote, "http://parent.example/");
+                assert!(!child.is_same_domain(&parent));
+
+                for insecure in [false, true] {
+                    let result = allow_domains(
+                        Some(second),
+                        &mut activation,
+                        FunctionArgs::AsArgs(&[]),
+                        insecure,
+                    )
+                    .unwrap();
+                    assert!(matches!(result, Value::Undefined));
+                }
+
+                let args = [
+                    Value::Null,
+                    Value::Undefined,
+                    123.into(),
+                    AvmString::new_utf8(activation.gc(), "").into(),
+                    AvmString::new_utf8(activation.gc(), "http://PARENT.EXAMPLE/a.swf").into(),
+                ];
+                allow_domains(
+                    Some(first),
+                    &mut activation,
+                    FunctionArgs::AsArgs(&args),
+                    false,
+                )
+                .unwrap();
+                assert!(child.allows_accessor(&first.domain_permissions(), &parent));
+                assert!(!child.allows_accessor(&second.domain_permissions(), &parent));
+                assert!(!child.is_same_domain(&parent));
+            });
+    }
+}
