@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 use std::net::Ipv6Addr;
 
-use url::Url;
+use url::{Host, Url};
 
 use crate::sandbox::SandboxType;
 
@@ -134,10 +134,7 @@ impl ContentOrigin {
                     scheme: other_scheme,
                     host: other_host,
                 },
-            ) => {
-                scheme.eq_ignore_ascii_case(other_scheme)
-                    && host.eq_ignore_ascii_case(other_host)
-            }
+            ) => scheme.eq_ignore_ascii_case(other_scheme) && host.eq_ignore_ascii_case(other_host),
             (Self::LocalWithFile, Self::LocalWithFile)
             | (Self::LocalWithNetwork, Self::LocalWithNetwork)
             | (Self::LocalTrusted, Self::LocalTrusted)
@@ -224,35 +221,24 @@ fn extract_host(value: &str) -> Option<String> {
     }
 }
 
-/// Normalize a host literal: canonicalize IPv6 and lowercase ASCII.
-///
-/// Bracketed values are only accepted when the inner text is a valid IPv6
-/// address. Bare IPv6 literals are accepted too. Everything else is treated
-/// as a domain literal and rejected if it is empty, contains wildcards,
-/// whitespace, or characters that are not part of a bare host name.
+/// Normalize a bare host with the same rules as a URL host.
 fn normalize_host_literal(value: &str) -> Option<String> {
     if value.is_empty() || value.contains('*') || value.chars().any(char::is_whitespace) {
         return None;
     }
 
-    let ipv6 = if let Some(inner) = value
-        .strip_prefix('[')
-        .and_then(|value| value.strip_suffix(']'))
-    {
-        Some(inner.parse::<Ipv6Addr>().ok()?)
-    } else {
-        value.parse::<Ipv6Addr>().ok()
-    };
-
-    if let Some(addr) = ipv6 {
-        return Some(addr.to_string());
+    // URL hosts require brackets around IPv6 addresses, but grants accept bare IPv6 too.
+    if let Ok(address) = value.parse::<Ipv6Addr>() {
+        return Some(address.to_string());
     }
 
-    if value.contains(['[', ']', '/', '?', '#', '@', ':']) {
-        return None;
+    match Host::parse(value).ok()? {
+        // Host parsing can decode percent escapes and normalize Unicode characters.
+        Host::Domain(domain) if !domain.contains('*') => Some(domain),
+        Host::Domain(_) => None,
+        Host::Ipv4(address) => Some(address.to_string()),
+        Host::Ipv6(address) => Some(address.to_string()),
     }
-
-    Some(value.to_ascii_lowercase())
 }
 
 #[cfg(test)]
