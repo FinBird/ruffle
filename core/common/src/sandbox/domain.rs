@@ -559,6 +559,28 @@ mod tests {
     }
 
     #[test]
+    fn manually_built_remote_origin_matches_case_insensitively() {
+        // Origins built by hand (as opposed to `from_url`) keep the host as
+        // given; grants must still match ASCII case-insensitively.
+        let target = ContentOrigin::Remote {
+            scheme: "https".into(),
+            host: "Target.com".into(),
+            port: Some(443),
+        };
+        let accessor = ContentOrigin::Remote {
+            scheme: "https".into(),
+            host: "Accessor.COM".into(),
+            port: Some(443),
+        };
+
+        assert!(target.is_same_domain(&remote("https://target.com")));
+        assert!(accessor.is_same_domain(&remote("https://accessor.com")));
+        assert!(target.allows_accessor(&perms(&[("accessor.com", false)]), &accessor));
+        assert!(trusted().allows_accessor(&perms(&[("accessor.com", false)]), &accessor));
+        assert!(!target.allows_accessor(&perms(&[("other.com", false)]), &accessor));
+    }
+
+    #[test]
     fn local_network_to_remote_requires_global_wildcard() {
         let http_target = remote("http://target.com");
         let https_target = remote("https://target.com");
