@@ -176,6 +176,21 @@ mod tests {
                 let parent = ContentOrigin::from_url(SandboxType::Remote, "http://parent.example/");
                 assert!(!child.is_same_domain(&parent));
 
+                for insecure in [false, true] {
+                    let error = allow_domains(
+                        Some(second),
+                        &mut activation,
+                        FunctionArgs::AsArgs(&[]),
+                        insecure,
+                    )
+                    .unwrap_err();
+                    assert!(
+                        error
+                            .to_string(&mut activation)
+                            .starts_with("ArgumentError: Error #2001:")
+                    );
+                }
+
                 let args = [
                     Value::Null,
                     Value::Undefined,
