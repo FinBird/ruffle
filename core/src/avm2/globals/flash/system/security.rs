@@ -2,7 +2,7 @@
 
 use crate::avm2::Error;
 use crate::avm2::activation::Activation;
-use crate::avm2::error::make_error_3207;
+use crate::avm2::error::{make_error_2001, make_error_3207};
 use crate::avm2::function::FunctionArgs;
 use crate::avm2::value::Value;
 use crate::avm2_stub_method;
@@ -84,6 +84,10 @@ fn allow_domains<'gc>(
 
     if movie.sandbox_type() == SandboxType::Application {
         return Err(make_error_3207(activation));
+    }
+
+    if args.is_empty() {
+        return Err(make_error_2001(activation, 0));
     }
 
     for value in args {
@@ -171,17 +175,6 @@ mod tests {
                 let child = ContentOrigin::from_url(first.sandbox_type(), first.url());
                 let parent = ContentOrigin::from_url(SandboxType::Remote, "http://parent.example/");
                 assert!(!child.is_same_domain(&parent));
-
-                for insecure in [false, true] {
-                    let result = allow_domains(
-                        Some(second),
-                        &mut activation,
-                        FunctionArgs::AsArgs(&[]),
-                        insecure,
-                    )
-                    .unwrap();
-                    assert!(matches!(result, Value::Undefined));
-                }
 
                 let args = [
                     Value::Null,

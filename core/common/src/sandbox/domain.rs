@@ -4,9 +4,8 @@
 //! origin of a piece of content and the [`DomainPermissions`] an owner can
 //! grant to other domains.
 //!
-//! Origins are compared by scheme, host and default-normalized port. Hosts
-//! are ASCII case-insensitive exact literals; there is no suffix or pattern
-//! matching.
+//! Origins are compared by scheme and exact host, regardless of port. Host
+//! matching is ASCII case-insensitive.
 
 use std::collections::HashSet;
 use std::net::Ipv6Addr;
@@ -90,8 +89,6 @@ pub enum ContentOrigin {
         scheme: String,
         /// URL host, lowercased ASCII literal (IPv6 without brackets).
         host: String,
-        /// Explicit or scheme-default port.
-        port: Option<u16>,
     },
     /// Local content with filesystem access.
     LocalWithFile,
@@ -123,7 +120,6 @@ impl ContentOrigin {
                 Self::Remote {
                     scheme: url.scheme().to_ascii_lowercase(),
                     host,
-                    port: url.port_or_known_default(),
                 }
             }
         }
@@ -133,16 +129,14 @@ impl ContentOrigin {
     pub fn is_same_domain(&self, other: &Self) -> bool {
         match (self, other) {
             (
-                Self::Remote { scheme, host, port },
+                Self::Remote { scheme, host },
                 Self::Remote {
                     scheme: other_scheme,
                     host: other_host,
-                    port: other_port,
                 },
             ) => {
                 scheme.eq_ignore_ascii_case(other_scheme)
                     && host.eq_ignore_ascii_case(other_host)
-                    && port == other_port
             }
             (Self::LocalWithFile, Self::LocalWithFile)
             | (Self::LocalWithNetwork, Self::LocalWithNetwork)
@@ -181,24 +175,17 @@ impl ContentOrigin {
 
         match (self, accessor) {
             (
-                Self::Remote { scheme, host, port },
+                Self::Remote { scheme, host },
                 Self::Remote {
                     scheme: accessor_scheme,
                     host: accessor_host,
-                    port: accessor_port,
                 },
             ) => {
                 let target_http = scheme.eq_ignore_ascii_case("http");
                 let accessor_https = is_https(accessor_scheme);
 
-                // HTTP target with an HTTPS accessor on the same host is
-                // allowed when both sides use their own default port or the
-                // actual ports match; other ports need a grant.
                 if target_http && accessor_https && host.eq_ignore_ascii_case(accessor_host) {
-                    let own_defaults = *port == Some(80) && *accessor_port == Some(443);
-                    if own_defaults || port == accessor_port {
-                        return true;
-                    }
+                    return true;
                 }
 
                 // An HTTPS target with a non-HTTPS accessor may only be
@@ -307,7 +294,6 @@ mod tests {
             ContentOrigin::Remote {
                 scheme: "https".into(),
                 host: "example.com".into(),
-                port: Some(443),
             }
         );
         assert_eq!(
@@ -315,7 +301,6 @@ mod tests {
             ContentOrigin::Remote {
                 scheme: "http".into(),
                 host: "example.com".into(),
-                port: Some(80),
             }
         );
     }
@@ -349,12 +334,12 @@ mod tests {
     }
 
     #[test]
-    fn same_domain_normalizes_default_ports_and_case() {
+    fn same_domain_matches_host_case_and_ignores_ports() {
         assert!(remote("http://Example.com").is_same_domain(&remote("http://example.com:80")));
         assert!(remote("https://example.com").is_same_domain(&remote("HTTPS://EXAMPLE.COM:443")));
         assert!(remote("https://example.com/a").is_same_domain(&remote("https://example.com/b")));
         assert!(!remote("http://example.com").is_same_domain(&remote("https://example.com")));
-        assert!(!remote("http://example.com:8080").is_same_domain(&remote("http://example.com")));
+        assert!(remote("http://example.com:8080").is_same_domain(&remote("http://example.com")));
         assert!(!remote("https://example.com").is_same_domain(&remote("https://sub.example.com")));
     }
 
@@ -488,29 +473,12 @@ mod tests {
     }
 
     #[test]
-    fn http_target_from_https_accessor_same_host_default_ports() {
-        let permissions = DomainPermissions::default();
-        assert!(
-            remote("http://target.com")
-                .allows_accessor(&permissions, &remote("https://target.com"))
-        );
-    }
-
-    #[test]
-    fn http_target_from_https_accessor_matching_ports() {
-        let permissions = DomainPermissions::default();
-        assert!(
-            remote("http://target.com:8080")
-                .allows_accessor(&permissions, &remote("https://target.com:8080"))
-        );
-    }
-
-    #[test]
-    fn http_target_from_https_accessor_other_ports_need_grant() {
+    fn http_target_from_https_accessor_same_host_ignores_ports() {
         let target = remote("http://target.com:8080");
         let accessor = remote("https://target.com:8443");
-        assert!(!target.allows_accessor(&DomainPermissions::default(), &accessor));
-        assert!(target.allows_accessor(&perms(&[("target.com", false)]), &accessor));
+        let permissions = DomainPermissions::default();
+        assert!(target.allows_accessor(&permissions, &accessor));
+        assert!(!accessor.allows_accessor(&permissions, &target));
     }
 
     #[test]
@@ -565,12 +533,10 @@ mod tests {
         let target = ContentOrigin::Remote {
             scheme: "https".into(),
             host: "Target.com".into(),
-            port: Some(443),
         };
         let accessor = ContentOrigin::Remote {
             scheme: "https".into(),
             host: "Accessor.COM".into(),
-            port: Some(443),
         };
 
         assert!(target.is_same_domain(&remote("https://target.com")));
