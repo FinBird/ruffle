@@ -53,10 +53,22 @@ impl DomainPermissions {
     }
 
     fn allows_host(&self, host: &str, insecure: bool) -> bool {
-        if insecure {
-            self.allow_all_insecure || self.insecure_domains.contains(host)
+        // Grants are stored lowercased; avoid the allocation for hosts that
+        // are already lowercase.
+        let lowercased;
+        let lookup = if host.bytes().any(|b| b.is_ascii_uppercase()) {
+            lowercased = host.to_ascii_lowercase();
+            &lowercased
         } else {
-            self.allow_all || self.domains.contains(host) || self.insecure_domains.contains(host)
+            host
+        };
+
+        if insecure {
+            self.allow_all_insecure || self.insecure_domains.contains(lookup)
+        } else {
+            self.allow_all
+                || self.domains.contains(lookup)
+                || self.insecure_domains.contains(lookup)
         }
     }
 
@@ -152,20 +164,19 @@ impl ContentOrigin {
             return true;
         }
 
-        // local-with-filesystem is isolated from every other sandbox,
-        // including trusted content.
-        if matches!(self, Self::LocalWithFile) || matches!(accessor, Self::LocalWithFile) {
-            return false;
-        }
-
         // Applications have no reliable cross-class identity here.
         if matches!(self, Self::Application) || matches!(accessor, Self::Application) {
             return false;
         }
 
-        // A trusted accessor may reach every remaining sandbox.
+        // A trusted accessor may also reach local-with-filesystem content.
         if matches!(accessor, Self::LocalTrusted) {
             return true;
+        }
+
+        // local-with-filesystem is otherwise isolated from other sandboxes.
+        if matches!(self, Self::LocalWithFile) || matches!(accessor, Self::LocalWithFile) {
+            return false;
         }
 
         match (self, accessor) {
@@ -513,15 +524,15 @@ mod tests {
     }
 
     #[test]
-    fn local_with_file_is_hard_isolated() {
+    fn local_with_file_is_isolated_from_untrusted_sandboxes() {
         let permissions = perms(&[("*", true)]);
         assert!(local_file().allows_accessor(&permissions, &local_file()));
         assert!(!local_file().allows_accessor(&permissions, &local_net()));
-        assert!(!local_file().allows_accessor(&permissions, &trusted()));
         assert!(!local_file().allows_accessor(&permissions, &app()));
         assert!(!local_file().allows_accessor(&permissions, &remote("http://a.com")));
 
-        // No sandbox may reach local-with-file content except itself.
+        // Only a trusted accessor may reach local-with-file content.
+        assert!(local_file().allows_accessor(&permissions, &trusted()));
         assert!(!trusted().allows_accessor(&permissions, &local_file()));
         assert!(!app().allows_accessor(&permissions, &local_file()));
         assert!(!local_net().allows_accessor(&permissions, &local_file()));
@@ -529,12 +540,14 @@ mod tests {
     }
 
     #[test]
-    fn trusted_accessor_reaches_everything_except_hard_isolation() {
+    fn trusted_accessor_reaches_local_and_remote_content() {
         let permissions = DomainPermissions::default();
         assert!(local_net().allows_accessor(&permissions, &trusted()));
+        assert!(local_file().allows_accessor(&permissions, &trusted()));
         assert!(remote("https://a.com").allows_accessor(&permissions, &trusted()));
         assert!(remote("http://a.com").allows_accessor(&permissions, &trusted()));
-        assert!(!local_file().allows_accessor(&permissions, &trusted()));
+        assert!(!app().allows_accessor(&permissions, &trusted()));
+        assert!(!ContentOrigin::Other.allows_accessor(&permissions, &trusted()));
     }
 
     #[test]
@@ -603,9 +616,10 @@ mod tests {
         assert!(!trusted().allows_accessor(&no_grants, &remote("https://a.com")));
         assert!(trusted().allows_accessor(&perms(&[("a.com", false)]), &remote("https://a.com")));
 
-        // The reverse direction never lets a trusted accessor reach
-        // local-with-file content.
-        assert!(!local_file().allows_accessor(&perms(&[("*", true)]), &trusted()));
+        // Trusted access to local-with-file needs no grant. A wildcard on
+        // trusted content still cannot grant access to local-with-file.
+        assert!(local_file().allows_accessor(&no_grants, &trusted()));
+        assert!(!trusted().allows_accessor(&perms(&[("*", true)]), &local_file()));
     }
 
     #[test]

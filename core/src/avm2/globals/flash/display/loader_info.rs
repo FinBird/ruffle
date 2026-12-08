@@ -274,10 +274,8 @@ pub fn get_child_allows_parent<'gc>(
     };
     let child_origin = movie_origin(child);
     let parent_origin = movie_origin(parent);
-    if !child.is_movie() {
-        // TODO: Check crossdomain.xml / checkPolicyFile policy for images once implemented.
-        return Ok(child_origin.is_same_domain(&parent_origin).into());
-    }
+    // TODO: Check crossdomain.xml / checkPolicyFile policy for images once implemented.
+    // Non-SWF content never registers allowDomain grants.
     Ok(child_origin
         .allows_accessor(&child.domain_permissions(), &parent_origin)
         .into())
