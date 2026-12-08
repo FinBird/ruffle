@@ -387,6 +387,45 @@ mod tests {
     }
 
     #[test]
+    fn permissions_match_ascii_punycode_hosts() {
+        let target = remote("https://target.example");
+        let accessor = remote("https://xn--bcher-kva.example");
+        for grant in [
+            "XN--BCHER-KVA.EXAMPLE",
+            "https://xn--bcher-kva.example:8443/path",
+        ] {
+            let permissions = perms(&[(grant, false)]);
+            assert!(target.allows_accessor(&permissions, &accessor));
+            assert!(!target.allows_accessor(&permissions, &remote("https://other.test")));
+        }
+    }
+
+    #[test]
+    fn permissions_reject_unicode_hosts_like_url_parser() {
+        // The workspace's IDNA adapter intentionally supports ASCII only.
+        let permissions = perms(&[("b\u{fc}cher.example", false)]);
+        assert!(permissions.domains.is_empty());
+        assert_eq!(remote("https://b\u{fc}cher.example"), ContentOrigin::Other);
+    }
+
+    #[test]
+    fn permissions_normalize_numeric_address_like_url_hosts() {
+        let target = remote("https://target.example");
+        for (grant, url) in [("123", "https://123"), ("127.0.0.1", "https://127.0.0.1")] {
+            assert!(target.allows_accessor(&perms(&[(grant, false)]), &remote(url)));
+        }
+    }
+
+    #[test]
+    fn permissions_reject_wildcards_decoded_by_host_parser() {
+        let permissions = perms(&[("%2A.example.com", false), ("https://%2A", true)]);
+        assert!(permissions.domains.is_empty());
+        assert!(permissions.insecure_domains.is_empty());
+        assert!(!permissions.allows_wildcard(false));
+        assert_eq!(remote("https://%2A.example.com"), ContentOrigin::Other);
+    }
+
+    #[test]
     fn permissions_extract_host_from_full_url() {
         let permissions = perms(&[("https://Example.com:8443/Path/With/*/wild", false)]);
         assert!(permissions.allows_host("example.com", false));
